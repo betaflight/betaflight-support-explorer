@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ''
+      run_id:
+        description: 'Run that uploaded the build artifact (defaults to this run)'
+        required: false
+        type: string
+        default: ''
     secrets:
       CLOUDFLARE_API_TOKEN:
         required: true
@@ -43,17 +48,9 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: dist-files
-
-      - name: Install node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '20'
-          cache: 'npm'
-
-      # --ignore-scripts: deps must be present for esbuild to bundle the
-      # worker, but no PR lifecycle scripts run alongside the deploy secrets.
-      - name: Install dependencies
-        run: npm ci --ignore-scripts
+          path: site
+          run-id: ${{ inputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Deploy to Cloudflare Pages
         id: deploy
@@ -61,4 +58,5 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy .svelte-kit/cloudflare --project-name=${{ vars.CLOUDFLARE_PROJECT_NAME }} --branch=${{ inputs.branch_name }} --commit-dirty=true
+          wranglerVersion: '4.60.0'
+          command: pages deploy site --project-name=${{ vars.CLOUDFLARE_PROJECT_NAME }} --branch=${{ inputs.branch_name }} --commit-dirty=true
