@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
-    # Runs untrusted PR code on pull_request_target; keep the token read-only.
+    # Runs untrusted PR code; keep the token read-only.
     permissions:
       contents: read
 
@@ -22,7 +22,6 @@ jobs:
         with:
           ref: ${{ inputs.commit_ref }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - name: Install node.js
         uses: actions/setup-node@v5
@@ -37,14 +36,15 @@ jobs:
           ADAPTER: cloudflare
         run: npm run build
 
-      # wrangler bundles _worker.js (and its npm deps) at deploy time,
-      # so ship the .svelte-kit tree plus the lockfile for a fresh install.
+      # Bundled here so the deploy job, which holds the secrets, installs nothing from the PR.
+      - name: Bundle the worker
+        run: |
+          npx wrangler pages functions build --build-output-directory .svelte-kit/cloudflare --outdir "${RUNNER_TEMP}/worker"
+          mv "${RUNNER_TEMP}/worker/_worker.js" .svelte-kit/cloudflare/_worker.js
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-files
-          path: |
-            .svelte-kit
-            package.json
-            package-lock.json
+          path: .svelte-kit/cloudflare
           include-hidden-files: true

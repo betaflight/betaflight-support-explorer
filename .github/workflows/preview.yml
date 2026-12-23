@@ -1,0 +1,73 @@
+# Deploys the build of a pull request as a preview. It runs from main after the
+# Deployment run and never checks out or installs anything from the PR.
+name: "Preview"
+
+on:
+  workflow_run:
+    workflows: ["Deployment (PR and Push to main)"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: preview-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  pull_request:
+    name: Find the Pull Request
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      number: ${{ steps.find.outputs.number }}
+    steps:
+      - name: Find the pull request
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" -f state=open -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
+            --jq ".[] | select(.head.sha == \"${HEAD_SHA}\") | .number")
+          echo "number=${pr}" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Deploy
+    needs: pull_request
+    if: needs.pull_request.outputs.number
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    uses: ./.github/workflows/deploy_cloudflare.yml
+    with:
+      branch_name: PR${{ needs.pull_request.outputs.number }}
+      environment_name: ${{ github.ref_name }}
+      run_id: ${{ github.event.workflow_run.id }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  pr_comment:
+    name: Add PR Comment
+    needs: [pull_request, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Add deployment comment
+        uses: thollander/actions-comment-pull-request@v3
+        with:
+          pr-number: ${{ needs.pull_request.outputs.number }}
+          message: |
+            🎉 Do you want to test this code? 🎉
+
+            - 🌐 **[Preview deployment](${{ needs.deploy.outputs.deployment_alias_url }})**
+
+            ⚠️ **CAUTION**: The build may be unstable. Use only for testing! ⚠️
+          comment-tag: "deployment-comment"
+          mode: recreate
